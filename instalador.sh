@@ -788,10 +788,30 @@ passo_portainer() {
     [[ "$st" == "200" ]] && break
     sleep 3; i=$((i + 1))
   done
-  local r
-  r=$(portainer_api POST /users/admin/init "{\"Username\":\"admin\",\"Password\":\"${PORTAINER_SENHA}\"}" || true)
-  if echo "$r" | jq -e '.Id' >/dev/null 2>&1; then ok "Admin do Portainer criado"
-  else aviso "Admin do Portainer já existia ou não respondeu (${r:0:120})"; fi
+  # Portainer 2.43+/2.39.4+ exige setup token. Tenta o nosso (--setup-token) e o que aparece no log.
+  local r tentativa tok_log t criado=0 reiniciado=0
+  for tentativa in $(seq 1 30); do
+    tok_log=$(docker service logs --raw --since 30m portainer_portainer 2>&1 | grep -o 'setup_token=[^ "]*' | tail -1 | cut -d= -f2 || true)
+    for t in "${PORTAINER_SETUP_TOKEN:-}" "$tok_log"; do
+      [[ -z "$t" ]] && continue
+      r=$(curl -sk --max-time 20 --resolve "${DOMINIO_PORTAINER}:443:127.0.0.1" -X POST \
+          -H "Content-Type: application/json" -H "X-Setup-Token: ${t}" \
+          -d "{\"Username\":\"admin\",\"Password\":\"${PORTAINER_SENHA}\"}" \
+          "https://${DOMINIO_PORTAINER}/api/users/admin/init" || true)
+      if echo "$r" | jq -e '.Id' >/dev/null 2>&1; then criado=1; break 2; fi
+      if echo "$r" | grep -qi 'already'; then criado=2; break 2; fi
+      if echo "$r" | grep -qi 'timed out\|timeout' && (( reiniciado == 0 )); then
+        info "Portainer passou do tempo de configuração; reiniciando…"
+        rodar docker service update --force -d portainer_portainer; reiniciado=1; sleep 15
+      fi
+    done
+    sleep 5
+  done
+  case "$criado" in
+    1) ok "Admin do Portainer criado" ;;
+    2) ok "Admin do Portainer já existia" ;;
+    *) aviso "Não consegui criar o admin do Portainer (${r:0:120}). Crie pelo navegador em https://${DOMINIO_PORTAINER}" ;;
+  esac
 
   i=0; until portainer_login || (( i >= 20 )); do sleep 5; i=$((i + 1)); PORTAINER_JWT=""; done
   if [[ -n "$PORTAINER_SWARM_ID" ]]; then ok "Portainer conectado ao Swarm"
