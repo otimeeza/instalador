@@ -1,0 +1,20 @@
+{
+  "name": "n8n-nodes-otiwa",
+  "version": "1.0.0",
+  "description": "Nó do n8n para a OtiWA, a API de WhatsApp da Otimeeza (compatível com a Evolution API v2).",
+  "keywords": ["n8n-community-node-package", "whatsapp", "otiwa", "otimeeza", "evolution-api"],
+  "license": "MIT",
+  "homepage": "https://otimeeza.com.br",
+  "author": { "name": "Otimeeza", "email": "contato@otimeeza.com.br" },
+  "repository": { "type": "git", "url": "https://github.com/otimeeza/n8n-nodes-otiwa.git" },
+  "main": "index.js",
+  "scripts": { "build": "tsc && node scripts/copy-icons.js", "lint": "tsc --noEmit" },
+  "files": ["dist"],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "credentials": ["dist/credentials/OtiWaApi.credentials.js"],
+    "nodes": ["dist/nodes/OtiWa/OtiWa.node.js"]
+  },
+  "devDependencies": { "n8n-workflow": "*", "typescript": "~5.6.0", "@types/node": "^20.0.0" },
+  "peerDependencies": { "n8n-workflow": "*" }
+}

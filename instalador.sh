@@ -12,6 +12,8 @@ set -Eeuo pipefail
 VERSAO="1.0.0"
 BASE_DIR="/opt/otimeeza"
 STACKS_DIR="$BASE_DIR/stacks"
+CUSTOM_DIR="$BASE_DIR/n8n-custom"   # nós próprios do n8n (ex.: OtiWA)
+RAW_REPO="${RAW_REPO:-https://raw.githubusercontent.com/otimeeza/instalador/main}"
 CRED_FILE="$BASE_DIR/credenciais.env"
 LOG_FILE="$BASE_DIR/instalador.log"
 REDE="otimeeza_net"
@@ -407,6 +409,8 @@ x-n8n-env: &n8n-env
   - EXECUTIONS_DATA_PRUNE=true
   - EXECUTIONS_DATA_MAX_AGE=336
   - N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE=true
+  - N8N_REINSTALL_MISSING_PACKAGES=true
+  - N8N_CUSTOM_EXTENSIONS=/home/node/.n8n/custom
   - N8N_DIAGNOSTICS_ENABLED=false
   - N8N_PERSONALIZATION_ENABLED=false
   - N8N_DEFAULT_LOCALE=pt-BR
@@ -417,6 +421,8 @@ services:
   editor:
     image: ${IMG_N8N}
     command: start
+    volumes:
+      - ${CUSTOM_DIR}:/home/node/.n8n/custom:ro
     environment: *n8n-env
     networks: [${REDE}]
     deploy:
@@ -436,6 +442,8 @@ services:
   webhook:
     image: ${IMG_N8N}
     command: webhook
+    volumes:
+      - ${CUSTOM_DIR}:/home/node/.n8n/custom:ro
     environment: *n8n-env
     networks: [${REDE}]
     deploy:
@@ -455,6 +463,8 @@ services:
   worker:
     image: ${IMG_N8N}
     command: worker --concurrency=10
+    volumes:
+      - ${CUSTOM_DIR}:/home/node/.n8n/custom:ro
     environment: *n8n-env
     networks: [${REDE}]
     deploy:
@@ -856,8 +866,31 @@ passo_n8n() {
   pedir_dominio DOMINIO_N8N "Endereço do n8n (editor)" n8n
   pedir_dominio DOMINIO_N8N_WEBHOOK "Endereço dos webhooks do n8n" web
   garantir_cred N8N_ENCRYPTION_KEY segredo 24
+  baixar_no_otiwa
   stack_n8n; deploy_stack n8n "$STACKS_DIR/n8n.yml"
   esperar_servico n8n_editor 400 || true
+}
+
+# Nó OtiWA para o n8n (fica em $CUSTOM_DIR, montado nos 3 serviços do n8n)
+baixar_no_otiwa() {
+  local d="$CUSTOM_DIR/n8n-nodes-otiwa" f ok_all=1
+  mkdir -p "$d/dist/nodes/OtiWa" "$d/dist/credentials"
+  for f in package.json dist/nodes/OtiWa/OtiWa.node.js dist/nodes/OtiWa/otiwa.svg \
+           dist/credentials/OtiWaApi.credentials.js dist/credentials/otiwa.svg; do
+    if ! curl -fsSL "${RAW_REPO}/n8n-nodes-otiwa/${f}?$(date +%s)" -o "$d/$f.tmp"; then ok_all=0; rm -f "$d/$f.tmp"; continue; fi
+    mv -f "$d/$f.tmp" "$d/$f"
+  done
+  chmod -R a+rX "$CUSTOM_DIR"
+  if (( ok_all )); then ok "Nó OtiWA baixado para o n8n"; else aviso "Não consegui baixar todos os arquivos do nó OtiWA"; fi
+}
+
+instalar_no_otiwa() {
+  echo -e "\n${AZUL}── Nó OtiWA no n8n ──${NC}"
+  [[ -n "${N8N_ENCRYPTION_KEY:-}" && -n "${DOMINIO_N8N:-}" ]] || { aviso "Instale o n8n primeiro (passo 5)."; return; }
+  baixar_no_otiwa
+  stack_n8n; deploy_stack n8n "$STACKS_DIR/n8n.yml"
+  esperar_servico n8n_editor 400 || true
+  ok "Pronto. No n8n, procure o nó \"OtiWA\" e crie a credencial \"OtiWA API\" (URL http://otiwa_api:8080 + apikey)."
 }
 
 # ── 6. Chatwoot ──
@@ -1113,6 +1146,7 @@ main() {
   echo -e "  ${VERDE}7${NC}) Mostrar acessos e senhas"
   echo -e "  ${VERDE}8${NC}) Criar/atualizar DNS no Cloudflare"
   echo -e "  ${VERDE}9${NC}) Gerar ficha de acessos (TXT com logins, senhas e tokens)"
+  echo -e "  ${VERDE}10${NC}) Instalar/atualizar o nó OtiWA no n8n"
   echo -e "  ${VERDE}0${NC}) Sair"
   echo
   local op; perguntar op "Escolha uma opção" "1"
@@ -1126,6 +1160,7 @@ main() {
     7) [[ -f "$CRED_FILE" ]] && resumo || aviso "Nada instalado ainda." ;;
     8) dns_todos ;;
     9) SERVER_IP="${SERVER_IP:-$(ip_publico)}"; ficha_acessos ;;
+    10) instalar_no_otiwa ;;
     0) exit 0 ;;
     *) aviso "Opção inválida" ;;
   esac
