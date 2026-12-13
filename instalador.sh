@@ -576,44 +576,78 @@ EOF
 }
 
 # ───────────────────────────── etapas ─────────────────────────────
-coletar_dados() {
-  echo -e "\n${AZUL}── Dados da instalação ──${NC}"
-  echo -e "  ${CINZA}Antes de continuar, crie no seu DNS um registro A para cada subdomínio apontando para ${SERVER_IP}${NC}\n"
-  local base
-  perguntar base "Domínio principal do cliente (ex.: cliente.com.br)" "${DOMINIO_BASE:-}"
-  salvar_cred DOMINIO_BASE "$base"
-  perguntar EMAIL_SSL_IN "E-mail para os certificados SSL" "${EMAIL_SSL:-contato@${base}}"
-  salvar_cred EMAIL_SSL "$EMAIL_SSL_IN"
+MODO_COMPLETO=0
 
-  local p n w c o
-  perguntar p "Subdomínio do Portainer" "${DOMINIO_PORTAINER:-painel.${base}}"
-  perguntar n "Subdomínio do n8n (editor)" "${DOMINIO_N8N:-n8n.${base}}"
-  perguntar w "Subdomínio dos webhooks do n8n" "${DOMINIO_N8N_WEBHOOK:-webhook.${base}}"
-  perguntar c "Subdomínio do Chatwoot" "${DOMINIO_CHATWOOT:-chat.${base}}"
-  perguntar o "Subdomínio da OtiWA (API WhatsApp)" "${DOMINIO_OTIWA:-wa.${base}}"
-  salvar_cred DOMINIO_PORTAINER "$p"; salvar_cred DOMINIO_N8N "$n"; salvar_cred DOMINIO_N8N_WEBHOOK "$w"
-  salvar_cred DOMINIO_CHATWOOT "$c"; salvar_cred DOMINIO_OTIWA "$o"
-
-  echo -e "\n${AZUL}── Conferindo DNS ──${NC}"
-  local falhou=0
-  for d in "$p" "$n" "$w" "$c" "$o"; do checar_dns "$d" || falhou=1; done
-  if (( falhou )); then
-    aviso "Sem o DNS correto o SSL não será emitido (o resto funciona e o certificado sai quando o DNS propagar)."
-    confirmar "Continuar mesmo assim?" || exit 1
+# pergunta um domínio (sugere sub.dominio_base), salva e confere o DNS
+pedir_dominio() { # pedir_dominio VAR "Rótulo" sub
+  local var="$1" rot="$2" sub="$3" def v
+  def="${!var:-}"
+  if [[ -n "$def" && "$MODO_COMPLETO" == 1 ]]; then return 0; fi
+  [[ -z "$def" && -n "${DOMINIO_BASE:-}" ]] && def="${sub}.${DOMINIO_BASE}"
+  perguntar v "$rot" "$def"
+  salvar_cred "$var" "$v"
+  if [[ "$MODO_COMPLETO" != 1 ]]; then
+    checar_dns "$v" || { aviso "Sem DNS correto o SSL não sai (o resto funciona)."; confirmar "Continuar mesmo assim?" || exit 1; }
   fi
-
-  garantir_cred POSTGRES_SENHA senha_forte 24
-  garantir_cred REDIS_SENHA senha_forte 24
-  garantir_cred PORTAINER_SENHA senha_forte 20
-  garantir_cred N8N_ENCRYPTION_KEY segredo 24
-  garantir_cred CHATWOOT_SECRET segredo 64
-  garantir_cred OTIWA_APIKEY segredo 20
 }
 
-instalar_base() {
-  echo -e "\n${AZUL}── Traefik + Portainer ──${NC}"
-  stack_traefik;   rodar docker stack deploy -c "$STACKS_DIR/traefik.yml" traefik;     ok "Traefik no ar"
-  stack_portainer; rodar docker stack deploy -c "$STACKS_DIR/portainer.yml" portainer; ok "Portainer no ar"
+pedir_base() {
+  local b e
+  if [[ -z "${DOMINIO_BASE:-}" || "$MODO_COMPLETO" != 1 ]]; then
+    perguntar b "Domínio principal do cliente (ex.: cliente.com.br)" "${DOMINIO_BASE:-}"
+    salvar_cred DOMINIO_BASE "$b"
+  fi
+}
+
+pedir_email() {
+  local e
+  if [[ -n "${EMAIL_SSL:-}" && "$MODO_COMPLETO" == 1 ]]; then return 0; fi
+  perguntar e "E-mail para os certificados SSL" "${EMAIL_SSL:-contato@${DOMINIO_BASE:-cliente.com.br}}"
+  salvar_cred EMAIL_SSL "$e"
+}
+
+requer_swarm() {
+  command -v docker >/dev/null 2>&1 && [[ "$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null)" == "active" ]] \
+    || morrer "Docker/Swarm não instalado. Rode primeiro o passo 1 (Docker + Swarm)."
+  docker network inspect "$REDE" >/dev/null 2>&1 || rodar docker network create --driver overlay --attachable "$REDE"
+}
+
+requer_traefik() {
+  docker service inspect traefik_traefik >/dev/null 2>&1 \
+    || { aviso "Traefik não está instalado: o serviço sobe, mas sem HTTPS/domínio."; confirmar "Continuar?" || exit 1; }
+}
+
+requer_bancos() {
+  docker service inspect postgres_postgres >/dev/null 2>&1 && [[ -n "${POSTGRES_SENHA:-}" ]] \
+    || morrer "Postgres não instalado. Rode antes o passo 4 (Postgres + Redis)."
+  docker service inspect redis_redis >/dev/null 2>&1 || morrer "Redis não instalado. Rode antes o passo 4 (Postgres + Redis)."
+}
+
+# ── 1. Docker + Swarm ──
+passo_docker() {
+  echo -e "\n${AZUL}── 1. Docker + Swarm ──${NC}"
+  instalar_docker
+}
+
+# ── 2. Traefik ──
+passo_traefik() {
+  echo -e "\n${AZUL}── 2. Traefik (HTTPS) ──${NC}"
+  requer_swarm
+  pedir_base; pedir_email
+  stack_traefik
+  rodar docker stack deploy -c "$STACKS_DIR/traefik.yml" traefik || morrer "Falha ao subir o Traefik"
+  esperar_servico traefik_traefik 180 || true
+}
+
+# ── 3. Portainer ──
+passo_portainer() {
+  echo -e "\n${AZUL}── 3. Portainer ──${NC}"
+  requer_swarm; requer_traefik
+  pedir_base
+  pedir_dominio DOMINIO_PORTAINER "Subdomínio do Portainer" painel
+  garantir_cred PORTAINER_SENHA senha_forte 20
+  stack_portainer
+  rodar docker stack deploy -c "$STACKS_DIR/portainer.yml" portainer || morrer "Falha ao subir o Portainer"
   esperar_servico portainer_portainer 240 || true
 
   info "Criando usuário admin do Portainer…"
@@ -630,14 +664,17 @@ instalar_base() {
   if echo "$r" | jq -e '.Id' >/dev/null 2>&1; then ok "Admin do Portainer criado"
   else aviso "Admin do Portainer já existia ou não respondeu (${r:0:120})"; fi
 
-  # espera o Portainer enxergar o ambiente do Swarm
   i=0; until portainer_login || (( i >= 20 )); do sleep 5; i=$((i + 1)); PORTAINER_JWT=""; done
   if [[ -n "$PORTAINER_SWARM_ID" ]]; then ok "Portainer conectado ao Swarm"
   else aviso "Portainer ainda não conectou; as próximas stacks sobem via docker stack deploy"; fi
 }
 
-instalar_bancos() {
-  echo -e "\n${AZUL}── Postgres + Redis ──${NC}"
+# ── 4. Postgres + Redis ──
+passo_bancos() {
+  echo -e "\n${AZUL}── 4. Postgres + Redis ──${NC}"
+  requer_swarm
+  garantir_cred POSTGRES_SENHA senha_forte 24
+  garantir_cred REDIS_SENHA senha_forte 24
   stack_postgres; deploy_stack postgres "$STACKS_DIR/postgres.yml"
   stack_redis;    deploy_stack redis "$STACKS_DIR/redis.yml"
   esperar_servico postgres_postgres 300 || morrer "Postgres não subiu"
@@ -660,56 +697,66 @@ instalar_bancos() {
   rodar docker exec "$cid" psql -U postgres -d chatwoot -c "CREATE EXTENSION IF NOT EXISTS vector;" || true
 }
 
-instalar_n8n() {
-  echo -e "\n${AZUL}── n8n (editor + webhook + worker) ──${NC}"
+# ── 5. n8n ──
+passo_n8n() {
+  echo -e "\n${AZUL}── 5. n8n (editor + webhook + worker) ──${NC}"
+  requer_swarm; requer_bancos; requer_traefik
+  pedir_base
+  pedir_dominio DOMINIO_N8N "Subdomínio do n8n (editor)" n8n
+  pedir_dominio DOMINIO_N8N_WEBHOOK "Subdomínio dos webhooks do n8n" webhook
+  garantir_cred N8N_ENCRYPTION_KEY segredo 24
   stack_n8n; deploy_stack n8n "$STACKS_DIR/n8n.yml"
   esperar_servico n8n_editor 400 || true
 }
 
-instalar_chatwoot() {
-  echo -e "\n${AZUL}── Chatwoot ──${NC}"
+# ── 6. Chatwoot ──
+passo_chatwoot() {
+  echo -e "\n${AZUL}── 6. Chatwoot ──${NC}"
+  requer_swarm; requer_bancos; requer_traefik
+  pedir_base
+  pedir_dominio DOMINIO_CHATWOOT "Subdomínio do Chatwoot" chat
+  garantir_cred CHATWOOT_SECRET segredo 64
   stack_chatwoot; deploy_stack chatwoot "$STACKS_DIR/chatwoot.yml"
   info "O primeiro start do Chatwoot cria o banco (pode levar de 2 a 5 minutos)…"
   esperar_servico chatwoot_app 600 || true
 }
 
-instalar_otiwa() {
-  echo -e "\n${AZUL}── OtiWA (API WhatsApp) ──${NC}"
+# ── 7. OtiWA ──
+passo_otiwa() {
+  echo -e "\n${AZUL}── 7. OtiWA (API WhatsApp) ──${NC}"
+  requer_swarm; requer_bancos; requer_traefik
+  pedir_base
+  pedir_dominio DOMINIO_OTIWA "Subdomínio da OtiWA (API WhatsApp)" wa
+  garantir_cred OTIWA_APIKEY segredo 20
   stack_otiwa; deploy_stack otiwa "$STACKS_DIR/otiwa.yml"
-  esperar_servico otiwa_api 300 || aviso "Confira se a imagem ${IMG_OTIWA} está publicada e acessível."
+  esperar_servico otiwa_api 300 || aviso "Confira se a imagem ${IMG_OTIWA} está pública e acessível."
 }
 
 resumo() {
   carregar_cred
   local f="$BASE_DIR/RESUMO.txt"
-  cat >"$f" <<EOF
-════════════════════ OTIMEEZA · INSTALAÇÃO CONCLUÍDA ════════════════════
-
-PORTAINER     https://${DOMINIO_PORTAINER}
-              usuário: admin   senha: ${PORTAINER_SENHA}
-
-N8N           https://${DOMINIO_N8N}   (crie o usuário dono no 1º acesso)
-              webhooks: https://${DOMINIO_N8N_WEBHOOK}
-
-CHATWOOT      https://${DOMINIO_CHATWOOT}   (crie a conta admin no 1º acesso)
-
-OTIWA (API)   https://${DOMINIO_OTIWA}
-              apikey global: ${OTIWA_APIKEY}
-
-POSTGRES      host interno: postgres_postgres:5432   usuário: postgres
-              senha: ${POSTGRES_SENHA}
-              bancos: n8n, chatwoot, otiwa
-REDIS         host interno: redis_redis:6379   senha: ${REDIS_SENHA}
-
-── URLs internas (use entre os serviços, mais rápido e sem depender de DNS) ──
-n8n → OtiWA        http://otiwa_api:8080
-n8n → Chatwoot     http://chatwoot_app:3000
-OtiWA → Chatwoot   http://chatwoot_app:3000   (campo "url" do /chatwoot/set)
-
-Credenciais salvas em ${CRED_FILE} (somente root).
-Para abrir o menu de novo:  bash <(curl -sSL https://raw.githubusercontent.com/otimeeza/instalador/main/instalador.sh)
-═════════════════════════════════════════════════════════════════════════
-EOF
+  linha() { [[ -n "${2:-}" ]] && printf '%s\n' "$1"; return 0; }
+  {
+    echo "════════════════════ OTIMEEZA · ACESSOS ════════════════════"
+    echo
+    linha "PORTAINER     https://${DOMINIO_PORTAINER:-}" "${DOMINIO_PORTAINER:-}"
+    linha "              usuário: admin   senha: ${PORTAINER_SENHA:-}" "${DOMINIO_PORTAINER:-}"
+    linha "N8N           https://${DOMINIO_N8N:-}   (crie o usuário dono no 1º acesso)" "$(docker service inspect n8n_editor >/dev/null 2>&1 && echo s)"
+    linha "              webhooks: https://${DOMINIO_N8N_WEBHOOK:-}" "$(docker service inspect n8n_editor >/dev/null 2>&1 && echo s)"
+    linha "CHATWOOT      https://${DOMINIO_CHATWOOT:-}   (crie a conta admin no 1º acesso)" "$(docker service inspect chatwoot_app >/dev/null 2>&1 && echo s)"
+    linha "OTIWA (API)   https://${DOMINIO_OTIWA:-}   apikey global: ${OTIWA_APIKEY:-}" "$(docker service inspect otiwa_api >/dev/null 2>&1 && echo s)"
+    linha "POSTGRES      interno: postgres_postgres:5432  usuário: postgres  senha: ${POSTGRES_SENHA:-}" "${POSTGRES_SENHA:-}"
+    linha "REDIS         interno: redis_redis:6379  senha: ${REDIS_SENHA:-}" "${REDIS_SENHA:-}"
+    echo
+    echo "── URLs internas entre serviços ──"
+    echo "n8n → OtiWA        http://otiwa_api:8080"
+    echo "n8n → Chatwoot     http://chatwoot_app:3000"
+    echo "OtiWA → Chatwoot   http://chatwoot_app:3000   (campo \"url\" do /chatwoot/set)"
+    echo
+    echo "Credenciais: ${CRED_FILE} (somente root)"
+    echo "Menu:  bash <(curl -sSL https://raw.githubusercontent.com/otimeeza/instalador/main/instalador.sh)"
+    echo "════════════════════════════════════════════════════════════"
+  } >"$f"
   chmod 600 "$f"
   echo; cat "$f"; echo
 }
@@ -765,32 +812,51 @@ backup_bancos() {
   ok "Backup salvo em $f ($(du -h "$f" | cut -f1))"
 }
 
-instalar_unico() {
-  local d=""
-  echo -e "\n  1) n8n   2) Chatwoot   3) OtiWA"
-  local op; perguntar op "Qual aplicação" "1"
-  carregar_cred
-  [[ -n "${POSTGRES_SENHA:-}" ]] || morrer "Faça a instalação completa primeiro (base + bancos)."
+menu_passos() {
+  echo
+  echo -e "  ${CINZA}Ordem recomendada: 1 → 2 → 3 → 4 → (5, 6, 7 em qualquer ordem)${NC}"
+  echo -e "  ${VERDE}1${NC}) Docker + Swarm"
+  echo -e "  ${VERDE}2${NC}) Traefik (HTTPS)"
+  echo -e "  ${VERDE}3${NC}) Portainer"
+  echo -e "  ${VERDE}4${NC}) Postgres + Redis"
+  echo -e "  ${VERDE}5${NC}) n8n"
+  echo -e "  ${VERDE}6${NC}) Chatwoot"
+  echo -e "  ${VERDE}7${NC}) OtiWA (API WhatsApp)"
+  echo -e "  ${VERDE}0${NC}) Voltar"
+  local op; perguntar op "Qual passo" "1"
   case "$op" in
-    1) perguntar d "Subdomínio do n8n" "${DOMINIO_N8N:-}"; salvar_cred DOMINIO_N8N "$d"
-       perguntar d "Subdomínio dos webhooks" "${DOMINIO_N8N_WEBHOOK:-}"; salvar_cred DOMINIO_N8N_WEBHOOK "$d"
-       garantir_cred N8N_ENCRYPTION_KEY segredo 24; instalar_n8n ;;
-    2) perguntar d "Subdomínio do Chatwoot" "${DOMINIO_CHATWOOT:-}"; salvar_cred DOMINIO_CHATWOOT "$d"
-       garantir_cred CHATWOOT_SECRET segredo 64; instalar_chatwoot ;;
-    3) perguntar d "Subdomínio da OtiWA" "${DOMINIO_OTIWA:-}"; salvar_cred DOMINIO_OTIWA "$d"
-       garantir_cred OTIWA_APIKEY segredo 20; instalar_otiwa ;;
+    1) passo_docker ;;
+    2) passo_traefik ;;
+    3) passo_portainer ;;
+    4) passo_bancos ;;
+    5) passo_n8n ;;
+    6) passo_chatwoot ;;
+    7) passo_otiwa ;;
+    *) return 0 ;;
   esac
-  resumo
+  ok "Passo concluído."
+  [[ "$op" =~ ^[3567]$ ]] && resumo
+  confirmar "Fazer outro passo?" && menu_passos
+  return 0
 }
 
 instalacao_completa() {
-  coletar_dados
-  instalar_docker
-  instalar_base
-  instalar_bancos
-  instalar_n8n
-  instalar_chatwoot
-  instalar_otiwa
+  echo -e "\n${AZUL}── Dados da instalação ──${NC}"
+  echo -e "  ${CINZA}Crie antes no DNS um registro A para cada subdomínio apontando para ${SERVER_IP}${NC}\n"
+  pedir_base; pedir_email
+  pedir_dominio DOMINIO_PORTAINER "Subdomínio do Portainer" painel
+  pedir_dominio DOMINIO_N8N "Subdomínio do n8n (editor)" n8n
+  pedir_dominio DOMINIO_N8N_WEBHOOK "Subdomínio dos webhooks do n8n" webhook
+  pedir_dominio DOMINIO_CHATWOOT "Subdomínio do Chatwoot" chat
+  pedir_dominio DOMINIO_OTIWA "Subdomínio da OtiWA (API WhatsApp)" wa
+  MODO_COMPLETO=1
+  passo_docker
+  passo_traefik
+  passo_portainer
+  passo_bancos
+  passo_n8n
+  passo_chatwoot
+  passo_otiwa
   resumo
 }
 
@@ -802,8 +868,8 @@ main() {
   SERVER_IP="$(ip_publico)"
   ok "IP do servidor: ${SERVER_IP}"
   echo
-  echo -e "  ${VERDE}1${NC}) Instalação completa (Traefik, Portainer, Postgres, Redis, n8n, Chatwoot, OtiWA)"
-  echo -e "  ${VERDE}2${NC}) Instalar / reinstalar uma aplicação"
+  echo -e "  ${VERDE}1${NC}) Instalação completa (tudo, na ordem certa)"
+  echo -e "  ${VERDE}2${NC}) Instalação passo a passo (um componente por vez)"
   echo -e "  ${VERDE}3${NC}) Reparar serviços após reboot (rede/DNS travado)"
   echo -e "  ${VERDE}4${NC}) Atualizar aplicações"
   echo -e "  ${VERDE}5${NC}) Backup dos bancos"
@@ -814,12 +880,12 @@ main() {
   local op; perguntar op "Escolha uma opção" "1"
   case "$op" in
     1) instalacao_completa ;;
-    2) instalar_unico ;;
+    2) menu_passos ;;
     3) reparar ;;
     4) atualizar ;;
     5) backup_bancos ;;
     6) status ;;
-    7) [[ -f "$BASE_DIR/RESUMO.txt" ]] && resumo || aviso "Nada instalado ainda." ;;
+    7) [[ -f "$CRED_FILE" ]] && resumo || aviso "Nada instalado ainda." ;;
     0) exit 0 ;;
     *) aviso "Opção inválida" ;;
   esac
