@@ -689,6 +689,11 @@ pedir_dominio() { # pedir_dominio VAR "Rótulo" sub
     if [[ -z "$sub" ]]; then def="${NOME_CLIENTE}.${DOMINIO_BASE}"; else def="${sub}.${NOME_CLIENTE}.${DOMINIO_BASE}"; fi
   fi
   perguntar v "$rot" "$def"
+  # digitou só um nome curto (ex.: "chat") → completa para chat.cliente.dominio
+  if [[ "$v" != *.* && -n "${NOME_CLIENTE:-}" && -n "${DOMINIO_BASE:-}" ]]; then
+    v="${v}.${NOME_CLIENTE}.${DOMINIO_BASE}"
+    info "Usando o endereço completo: $v"
+  fi
   salvar_cred "$var" "$v"
   configurar_cloudflare
   cf_registrar "$v"
