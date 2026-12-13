@@ -239,7 +239,7 @@ services:
   traefik:
     image: ${IMG_TRAEFIK}
     command:
-      - "--api.dashboard=false"
+      - "--api.dashboard=true"
       - "--providers.swarm=true"
       - "--providers.swarm.endpoint=unix:///var/run/docker.sock"
       - "--providers.swarm.exposedbydefault=false"
@@ -265,6 +265,15 @@ services:
     deploy:
       placement:
         constraints: [node.role == manager]
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.traefik.rule=Host(\`${DOMINIO_TRAEFIK}\`)
+        - traefik.http.routers.traefik.entrypoints=websecure
+        - traefik.http.routers.traefik.tls.certresolver=letsencryptresolver
+        - traefik.http.routers.traefik.service=api@internal
+        - traefik.http.routers.traefik.middlewares=traefik-auth
+        - traefik.http.middlewares.traefik-auth.basicauth.users=${TRAEFIK_AUTH}
+        - traefik.http.services.traefik.loadbalancer.server.port=8080
 volumes:
   traefik_certificados:
 networks:
@@ -583,7 +592,9 @@ pedir_dominio() { # pedir_dominio VAR "Rótulo" sub
   local var="$1" rot="$2" sub="$3" def v
   def="${!var:-}"
   if [[ -n "$def" && "$MODO_COMPLETO" == 1 ]]; then return 0; fi
-  [[ -z "$def" && -n "${DOMINIO_BASE:-}" ]] && def="${sub}.${DOMINIO_BASE}"
+  if [[ -z "$def" && -n "${DOMINIO_BASE:-}" ]]; then
+    if [[ -z "$sub" ]]; then def="${NOME_CLIENTE}.${DOMINIO_BASE}"; else def="${NOME_CLIENTE}-${sub}.${DOMINIO_BASE}"; fi
+  fi
   perguntar v "$rot" "$def"
   salvar_cred "$var" "$v"
   if [[ "$MODO_COMPLETO" != 1 ]]; then
@@ -592,17 +603,22 @@ pedir_dominio() { # pedir_dominio VAR "Rótulo" sub
 }
 
 pedir_base() {
-  local b e
-  if [[ -z "${DOMINIO_BASE:-}" || "$MODO_COMPLETO" != 1 ]]; then
-    perguntar b "Domínio principal do cliente (ex.: cliente.com.br)" "${DOMINIO_BASE:-}"
-    salvar_cred DOMINIO_BASE "$b"
+  local b c
+  if [[ -n "${NOME_CLIENTE:-}" && -n "${DOMINIO_BASE:-}" && "$MODO_COMPLETO" == 1 ]]; then return 0; fi
+  if [[ -z "${NOME_CLIENTE:-}" || "$MODO_COMPLETO" != 1 ]]; then
+    perguntar c "Nome do cliente (minúsculo, sem espaço — ex.: bulgaros)" "${NOME_CLIENTE:-}"
+    c=$(echo "$c" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-')
+    salvar_cred NOME_CLIENTE "$c"
   fi
+  perguntar b "Domínio base" "${DOMINIO_BASE:-otimeeza.com.br}"
+  salvar_cred DOMINIO_BASE "$b"
+  info "Padrão dos endereços: ${NOME_CLIENTE}-n8n.${DOMINIO_BASE}, ${NOME_CLIENTE}.${DOMINIO_BASE} (Chatwoot)…"
 }
 
 pedir_email() {
   local e
   if [[ -n "${EMAIL_SSL:-}" && "$MODO_COMPLETO" == 1 ]]; then return 0; fi
-  perguntar e "E-mail para os certificados SSL" "${EMAIL_SSL:-contato@${DOMINIO_BASE:-cliente.com.br}}"
+  perguntar e "E-mail para os certificados SSL" "${EMAIL_SSL:-contato@${DOMINIO_BASE:-otimeeza.com.br}}"
   salvar_cred EMAIL_SSL "$e"
 }
 
@@ -634,6 +650,9 @@ passo_traefik() {
   echo -e "\n${AZUL}── 2. Traefik (HTTPS) ──${NC}"
   requer_swarm
   pedir_base; pedir_email
+  pedir_dominio DOMINIO_TRAEFIK "Endereço do painel do Traefik" traefik
+  garantir_cred TRAEFIK_SENHA senha_forte 20
+  TRAEFIK_AUTH=$(echo "admin:$(openssl passwd -apr1 "$TRAEFIK_SENHA")" | sed 's/\$/$$/g')
   stack_traefik
   rodar docker stack deploy -c "$STACKS_DIR/traefik.yml" traefik || morrer "Falha ao subir o Traefik"
   esperar_servico traefik_traefik 180 || true
@@ -644,7 +663,7 @@ passo_portainer() {
   echo -e "\n${AZUL}── 3. Portainer ──${NC}"
   requer_swarm; requer_traefik
   pedir_base
-  pedir_dominio DOMINIO_PORTAINER "Subdomínio do Portainer" painel
+  pedir_dominio DOMINIO_PORTAINER "Endereço do Portainer" portainer
   garantir_cred PORTAINER_SENHA senha_forte 20
   stack_portainer
   rodar docker stack deploy -c "$STACKS_DIR/portainer.yml" portainer || morrer "Falha ao subir o Portainer"
@@ -702,8 +721,8 @@ passo_n8n() {
   echo -e "\n${AZUL}── 5. n8n (editor + webhook + worker) ──${NC}"
   requer_swarm; requer_bancos; requer_traefik
   pedir_base
-  pedir_dominio DOMINIO_N8N "Subdomínio do n8n (editor)" n8n
-  pedir_dominio DOMINIO_N8N_WEBHOOK "Subdomínio dos webhooks do n8n" webhook
+  pedir_dominio DOMINIO_N8N "Endereço do n8n (editor)" n8n
+  pedir_dominio DOMINIO_N8N_WEBHOOK "Endereço dos webhooks do n8n" web
   garantir_cred N8N_ENCRYPTION_KEY segredo 24
   stack_n8n; deploy_stack n8n "$STACKS_DIR/n8n.yml"
   esperar_servico n8n_editor 400 || true
@@ -714,7 +733,7 @@ passo_chatwoot() {
   echo -e "\n${AZUL}── 6. Chatwoot ──${NC}"
   requer_swarm; requer_bancos; requer_traefik
   pedir_base
-  pedir_dominio DOMINIO_CHATWOOT "Subdomínio do Chatwoot" chat
+  pedir_dominio DOMINIO_CHATWOOT "Endereço do Chatwoot" ""
   garantir_cred CHATWOOT_SECRET segredo 64
   stack_chatwoot; deploy_stack chatwoot "$STACKS_DIR/chatwoot.yml"
   info "O primeiro start do Chatwoot cria o banco (pode levar de 2 a 5 minutos)…"
@@ -726,7 +745,7 @@ passo_otiwa() {
   echo -e "\n${AZUL}── 7. OtiWA (API WhatsApp) ──${NC}"
   requer_swarm; requer_bancos; requer_traefik
   pedir_base
-  pedir_dominio DOMINIO_OTIWA "Subdomínio da OtiWA (API WhatsApp)" wa
+  pedir_dominio DOMINIO_OTIWA "Endereço da OtiWA (API WhatsApp)" wa
   garantir_cred OTIWA_APIKEY segredo 20
   stack_otiwa; deploy_stack otiwa "$STACKS_DIR/otiwa.yml"
   esperar_servico otiwa_api 300 || aviso "Confira se a imagem ${IMG_OTIWA} está pública e acessível."
@@ -739,6 +758,8 @@ resumo() {
   {
     echo "════════════════════ OTIMEEZA · ACESSOS ════════════════════"
     echo
+    echo "CLIENTE       ${NOME_CLIENTE:-}"
+    linha "TRAEFIK       https://${DOMINIO_TRAEFIK:-}   usuário: admin   senha: ${TRAEFIK_SENHA:-}" "${DOMINIO_TRAEFIK:-}"
     linha "PORTAINER     https://${DOMINIO_PORTAINER:-}" "${DOMINIO_PORTAINER:-}"
     linha "              usuário: admin   senha: ${PORTAINER_SENHA:-}" "${DOMINIO_PORTAINER:-}"
     linha "N8N           https://${DOMINIO_N8N:-}   (crie o usuário dono no 1º acesso)" "$(docker service inspect n8n_editor >/dev/null 2>&1 && echo s)"
@@ -842,13 +863,14 @@ menu_passos() {
 
 instalacao_completa() {
   echo -e "\n${AZUL}── Dados da instalação ──${NC}"
-  echo -e "  ${CINZA}Crie antes no DNS um registro A para cada subdomínio apontando para ${SERVER_IP}${NC}\n"
+  echo -e "  ${CINZA}Crie antes no DNS (Cloudflare, nuvem cinza) um registro A para cada endereço apontando para ${SERVER_IP}${NC}\n"
   pedir_base; pedir_email
-  pedir_dominio DOMINIO_PORTAINER "Subdomínio do Portainer" painel
-  pedir_dominio DOMINIO_N8N "Subdomínio do n8n (editor)" n8n
-  pedir_dominio DOMINIO_N8N_WEBHOOK "Subdomínio dos webhooks do n8n" webhook
-  pedir_dominio DOMINIO_CHATWOOT "Subdomínio do Chatwoot" chat
-  pedir_dominio DOMINIO_OTIWA "Subdomínio da OtiWA (API WhatsApp)" wa
+  pedir_dominio DOMINIO_TRAEFIK "Endereço do painel do Traefik" traefik
+  pedir_dominio DOMINIO_PORTAINER "Endereço do Portainer" portainer
+  pedir_dominio DOMINIO_N8N "Endereço do n8n (editor)" n8n
+  pedir_dominio DOMINIO_N8N_WEBHOOK "Endereço dos webhooks do n8n" web
+  pedir_dominio DOMINIO_CHATWOOT "Endereço do Chatwoot" ""
+  pedir_dominio DOMINIO_OTIWA "Endereço da OtiWA (API WhatsApp)" wa
   MODO_COMPLETO=1
   passo_docker
   passo_traefik

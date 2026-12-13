@@ -9,19 +9,29 @@ bash <(curl -sSL https://raw.githubusercontent.com/otimeeza/instalador/main/inst
 ## O que instala
 | Serviço | Serviço no Swarm | Acesso |
 |---|---|---|
-| Traefik v3 + SSL Let's Encrypt | `traefik_traefik` | — |
-| Portainer CE (admin criado automaticamente) | `portainer_portainer` | `painel.cliente.com.br` |
+| Traefik v3 + SSL Let's Encrypt (painel com senha) | `traefik_traefik` | `cliente-traefik.otimeeza.com.br` |
+| Portainer CE (admin criado automaticamente) | `portainer_portainer` | `cliente-portainer.otimeeza.com.br` |
 | Postgres 16 + pgvector (bancos n8n, chatwoot, otiwa) | `postgres_postgres` | interno |
 | Redis 7 (com senha) | `redis_redis` | interno |
-| n8n em modo fila (editor + webhook + worker) | `n8n_*` | `n8n.` / `webhook.` |
-| Chatwoot (app + sidekiq, migração automática a cada start) | `chatwoot_*` | `chat.` |
-| OtiWA (API WhatsApp) | `otiwa_api` | `wa.` |
+| n8n em modo fila (editor + webhook + worker) | `n8n_*` | `cliente-n8n.` / `cliente-web.` |
+| Chatwoot (app + sidekiq, migração automática a cada start) | `chatwoot_*` | `cliente.otimeeza.com.br` |
+| OtiWA (API WhatsApp) | `otiwa_api` | `cliente-wa.` |
 
 As stacks sobem **pelo Portainer**, então ficam 100% editáveis lá. As senhas são geradas automaticamente e ficam em `/opt/otimeeza/credenciais.env` e `/opt/otimeeza/RESUMO.txt` (somente root).
 
 ## Antes de rodar
-Crie registros **A** apontando para o IP da VPS (no Cloudflare, nuvem **cinza**):
-`painel`, `n8n`, `webhook`, `chat`, `wa`. O instalador confere o DNS e avisa se algo não bate.
+O instalador pergunta o **nome do cliente** (ex.: `bulgaros`) e o domínio base (padrão `otimeeza.com.br`) e monta os endereços sozinho:
+
+| Endereço | Serviço |
+| --- | --- |
+| `bulgaros-traefik.otimeeza.com.br` | Painel do Traefik (com senha) |
+| `bulgaros-portainer.otimeeza.com.br` | Portainer |
+| `bulgaros-n8n.otimeeza.com.br` | n8n (editor) |
+| `bulgaros-web.otimeeza.com.br` | Webhooks do n8n |
+| `bulgaros.otimeeza.com.br` | Chatwoot |
+| `bulgaros-wa.otimeeza.com.br` | OtiWA |
+
+Crie esses registros **A** no Cloudflare apontando para o IP da VPS, com a nuvem **cinza**. Qualquer endereço pode ser trocado na hora da pergunta.
 
 Recomendado: **4 GB de RAM / 2 vCPU** ou mais.
 
