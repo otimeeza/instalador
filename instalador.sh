@@ -837,13 +837,43 @@ passo_bancos() {
     sleep 3; i=$((i + 1))
   done
   [[ -n "$cid" ]] || morrer "Container do Postgres não encontrado"
-  for db in n8n chatwoot otiwa; do
+  for db in n8n chatwoot otiwa agente; do
     if ! docker exec "$cid" psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='${db}'" | grep -q 1; then
       rodar docker exec "$cid" psql -U postgres -c "CREATE DATABASE ${db};"
     fi
     ok "Banco ${db} pronto"
   done
   rodar docker exec "$cid" psql -U postgres -d chatwoot -c "CREATE EXTENSION IF NOT EXISTS vector;" || true
+  tabelas_agente "$cid"
+}
+
+# Tabelas operacionais do agente de IA (pausa do agente e buffer de mensagens).
+# Ficam no Postgres da própria VPS: são lidas/escritas a cada mensagem.
+tabelas_agente() {
+  local cid="$1"
+  docker exec -i "$cid" psql -U postgres -d agente -v ON_ERROR_STOP=1 >/dev/null <<'SQL' || { aviso "Não consegui criar as tabelas do agente"; return 0; }
+CREATE TABLE IF NOT EXISTS whatsapp_status (
+  id          bigserial PRIMARY KEY,
+  number      text NOT NULL UNIQUE,
+  status      text,
+  "pushName"  text,
+  last_msg    text,
+  action      text,
+  dt_last_msg timestamp DEFAULT (now() AT TIME ZONE 'America/Sao_Paulo'),
+  created_at  timestamptz DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS buffer_mensagens (
+  id         bigserial PRIMARY KEY,
+  number     text NOT NULL,
+  "pushName" text,
+  key_id     text,
+  msg        text,
+  dt_msg     timestamp DEFAULT (now() AT TIME ZONE 'America/Sao_Paulo'),
+  created_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS buffer_mensagens_number_idx ON buffer_mensagens (number, id);
+SQL
+  ok "Tabelas do agente prontas (banco agente)"
 }
 
 # ── 5. n8n ──
@@ -1071,7 +1101,7 @@ ficha_acessos() {
       echo "Host: postgres_postgres   Porta: 5432"
       echo "Usuário: postgres"
       echo "Senha: ${POSTGRES_SENHA:-}"
-      echo "Bancos: n8n, chatwoot, otiwa"
+      echo "Bancos: n8n, chatwoot, otiwa, agente (credencial \"Postgres Local\" do n8n usa o banco agente)"
     fi
     if tem redis_redis; then
       echo; echo "REDIS (interno)"
