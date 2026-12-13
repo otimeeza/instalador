@@ -179,6 +179,7 @@ portainer_api() { # portainer_api METODO /rota [json]
   local args=(-sk --max-time 60 --resolve "${DOMINIO_PORTAINER}:443:127.0.0.1" -X "$m"
     -H "Content-Type: application/json")
   [[ -n "$PORTAINER_JWT" ]] && args+=(-H "Authorization: Bearer ${PORTAINER_JWT}")
+  [[ -n "${PORTAINER_SETUP_TOKEN:-}" ]] && args+=(-H "X-Setup-Token: ${PORTAINER_SETUP_TOKEN}")
   [[ -n "$d" ]] && args+=(-d "$d")
   curl "${args[@]}" "https://${DOMINIO_PORTAINER}/api${r}"
 }
@@ -303,7 +304,7 @@ services:
         constraints: [node.platform.os == linux]
   portainer:
     image: ${IMG_PORTAINER}
-    command: -H tcp://tasks.agent:9001 --tlsskipverify
+    command: -H tcp://tasks.agent:9001 --tlsskipverify --setup-token ${PORTAINER_SETUP_TOKEN}
     volumes:
       - portainer_dados:/data
     networks: [${REDE}]
@@ -771,6 +772,7 @@ passo_portainer() {
   pedir_base
   pedir_dominio DOMINIO_PORTAINER "Endereço do Portainer" portainer
   garantir_cred PORTAINER_SENHA senha_forte 20
+  garantir_cred PORTAINER_SETUP_TOKEN segredo 16
   stack_portainer
   rodar docker stack deploy -c "$STACKS_DIR/portainer.yml" portainer || morrer "Falha ao subir o Portainer"
   esperar_servico portainer_portainer 240 || true
