@@ -624,6 +624,7 @@ configurar_cloudflare() {
 }
 
 CF_FEITOS=" "
+CF_MUDOU=0
 cf_registrar() { # cf_registrar fqdn → cria/atualiza registro A (nuvem cinza) apontando para este servidor
   local nome="$1" r id atual body
   [[ "$CF_ATIVO" == 1 ]] || return 0
@@ -640,12 +641,12 @@ cf_registrar() { # cf_registrar fqdn → cria/atualiza registro A (nuvem cinza) 
   atual=$(echo "$r" | jq -r '.result[0].content // empty' 2>/dev/null || true)
   if [[ -z "$id" ]]; then
     r=$(cf_api POST "/zones/${CF_ZONA}/dns_records" "$body" || true)
-    echo "$r" | jq -e '.success' >/dev/null 2>&1 && ok "DNS criado: $nome → $SERVER_IP" \
+    echo "$r" | jq -e '.success' >/dev/null 2>&1 && { ok "DNS criado: $nome → $SERVER_IP"; CF_MUDOU=1; } \
       || aviso "Falha ao criar DNS de $nome: $(echo "$r" | jq -r '.errors[0].message // "erro"' 2>/dev/null)"
   elif [[ "$atual" != "$SERVER_IP" ]]; then
     if confirmar "$nome já aponta para $atual. Trocar para $SERVER_IP?"; then
       r=$(cf_api PUT "/zones/${CF_ZONA}/dns_records/${id}" "$body" || true)
-      echo "$r" | jq -e '.success' >/dev/null 2>&1 && ok "DNS atualizado: $nome → $SERVER_IP" \
+      echo "$r" | jq -e '.success' >/dev/null 2>&1 && { ok "DNS atualizado: $nome → $SERVER_IP"; CF_MUDOU=1; } \
         || aviso "Falha ao atualizar DNS de $nome"
     fi
   else
@@ -655,6 +656,7 @@ cf_registrar() { # cf_registrar fqdn → cria/atualiza registro A (nuvem cinza) 
 
 esperar_dns() { # espera até 90s o registro responder com o IP do servidor
   local d="$1" i=0 ip
+  info "Aguardando o DNS de $d responder (até 90 segundos)…"
   while (( i < 18 )); do
     ip=$(getent ahostsv4 "$d" 2>/dev/null | awk '{print $1; exit}' || true)
     [[ "$ip" == "$SERVER_IP" ]] && return 0
@@ -690,7 +692,11 @@ pedir_dominio() { # pedir_dominio VAR "Rótulo" sub
   salvar_cred "$var" "$v"
   configurar_cloudflare
   cf_registrar "$v"
-  if [[ "$CF_ATIVO" == 1 ]]; then esperar_dns "$v" || true; fi
+  if [[ "$CF_ATIVO" == 1 && "$CF_MUDOU" == 1 ]]; then
+    CF_MUDOU=0
+    esperar_dns "$v" && ok "DNS respondendo" || aviso "DNS ainda propagando; o certificado SSL sai sozinho quando terminar."
+    return 0
+  fi
   if [[ "$MODO_COMPLETO" != 1 ]]; then
     checar_dns "$v" || { aviso "Sem DNS correto o SSL não sai (o resto funciona)."; confirmar "Continuar mesmo assim?" || exit 1; }
   fi
