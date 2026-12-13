@@ -1013,6 +1013,87 @@ instalacao_completa() {
   resumo
 }
 
+ficha_acessos() {
+  carregar_cred
+  [[ -n "${NOME_CLIENTE:-}${DOMINIO_PORTAINER:-}" ]] || { aviso "Nada instalado ainda."; return 0; }
+  local f="$BASE_DIR/ACESSOS_${NOME_CLIENTE:-cliente}_$(date +%Y%m%d).txt" tem
+  tem() { docker service inspect "$1" >/dev/null 2>&1; }
+
+  # tokens das instâncias da OtiWA (se estiver rodando)
+  local inst=""
+  if tem otiwa_api && [[ -n "${OTIWA_APIKEY:-}" && -n "${DOMINIO_OTIWA:-}" ]]; then
+    inst=$(curl -sk --max-time 15 --resolve "${DOMINIO_OTIWA}:443:127.0.0.1" -H "apikey: ${OTIWA_APIKEY}" \
+      "https://${DOMINIO_OTIWA}/instance/fetchInstances" 2>/dev/null \
+      | jq -r '.[] | "Instância: \(.name)  (\(.connectionStatus)\(if .number then " · " + .number else "" end))\nToken: \(.token // "-")\n"' 2>/dev/null || true)
+  fi
+
+  {
+    echo "════════════════════════════════════════════════"
+    echo " OTIMEEZA · FICHA DE ACESSOS"
+    echo " Cliente: ${NOME_CLIENTE:-}"
+    echo " Servidor (VPS): ${SERVER_IP:-}"
+    echo " Gerado em: $(date '+%d/%m/%Y %H:%M')"
+    echo "════════════════════════════════════════════════"
+    if tem portainer_portainer; then
+      echo; echo "PORTAINER"
+      echo "https://${DOMINIO_PORTAINER:-}"
+      echo "Login: admin"
+      echo "Senha: ${PORTAINER_SENHA:-}"
+    fi
+    if tem traefik_traefik && [[ -n "${DOMINIO_TRAEFIK:-}" ]]; then
+      echo; echo "TRAEFIK"
+      echo "https://${DOMINIO_TRAEFIK}"
+      echo "Login: admin"
+      echo "Senha: ${TRAEFIK_SENHA:-}"
+    fi
+    if tem chatwoot_app; then
+      echo; echo "CHATWOOT"
+      echo "https://${DOMINIO_CHATWOOT:-}"
+      echo "E-mail: (definido no 1º acesso)"
+      echo "Senha: (definida no 1º acesso)"
+    fi
+    if tem n8n_editor; then
+      echo; echo "N8N"
+      echo "https://${DOMINIO_N8N:-}"
+      echo "Webhooks: https://${DOMINIO_N8N_WEBHOOK:-}"
+      echo "E-mail: (definido no 1º acesso)"
+      echo "Senha: (definida no 1º acesso)"
+    fi
+    if tem otiwa_api; then
+      echo; echo "OTIWA (API WHATSAPP)"
+      echo "https://${DOMINIO_OTIWA:-}"
+      echo "Painel: https://${DOMINIO_OTIWA:-}/manager"
+      echo "Apikey global: ${OTIWA_APIKEY:-}"
+      [[ -n "$inst" ]] && { echo; echo "$inst"; }
+    fi
+    if tem postgres_postgres; then
+      echo; echo "POSTGRES (interno)"
+      echo "Host: postgres_postgres   Porta: 5432"
+      echo "Usuário: postgres"
+      echo "Senha: ${POSTGRES_SENHA:-}"
+      echo "Bancos: n8n, chatwoot, otiwa"
+    fi
+    if tem redis_redis; then
+      echo; echo "REDIS (interno)"
+      echo "Host: redis_redis   Porta: 6379"
+      echo "Senha: ${REDIS_SENHA:-}"
+    fi
+    echo; echo "ENDEREÇOS INTERNOS (entre os serviços)"
+    echo "n8n → OtiWA:      http://otiwa_api:8080"
+    echo "n8n → Chatwoot:   http://chatwoot_app:3000"
+    echo "OtiWA → Chatwoot: http://chatwoot_app:3000"
+    echo "OtiWA → n8n:      http://n8n_webhook:5678/webhook/..."
+    echo
+    echo "N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-}   (guarde: necessária para restaurar credenciais do n8n)"
+    echo "════════════════════════════════════════════════"
+  } >"$f"
+  chmod 600 "$f"
+  echo; cat "$f"; echo
+  ok "Ficha salva em: $f"
+  info "Para baixar: no Bitvise, abra 'New SFTP window' e vá até $BASE_DIR"
+  info "Ou selecione o texto acima no terminal e copie."
+}
+
 # ───────────────────────────── menu ─────────────────────────────
 main() {
   banner
@@ -1029,6 +1110,7 @@ main() {
   echo -e "  ${VERDE}6${NC}) Status dos serviços"
   echo -e "  ${VERDE}7${NC}) Mostrar acessos e senhas"
   echo -e "  ${VERDE}8${NC}) Criar/atualizar DNS no Cloudflare"
+  echo -e "  ${VERDE}9${NC}) Gerar ficha de acessos (TXT com logins, senhas e tokens)"
   echo -e "  ${VERDE}0${NC}) Sair"
   echo
   local op; perguntar op "Escolha uma opção" "1"
@@ -1041,6 +1123,7 @@ main() {
     6) status ;;
     7) [[ -f "$CRED_FILE" ]] && resumo || aviso "Nada instalado ainda." ;;
     8) dns_todos ;;
+    9) SERVER_IP="${SERVER_IP:-$(ip_publico)}"; ficha_acessos ;;
     0) exit 0 ;;
     *) aviso "Opção inválida" ;;
   esac

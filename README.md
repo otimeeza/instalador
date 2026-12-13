@@ -52,6 +52,7 @@ Recomendado: **4 GB de RAM / 2 vCPU** ou mais.
 5. Backup do Postgres (`pg_dumpall` em `/opt/otimeeza/backups`)
 6. Status dos serviços
 7. Mostrar acessos e senhas
+9. Gerar ficha de acessos (TXT com logins, senhas e tokens das instâncias)
 8. Criar/atualizar DNS no Cloudflare (todos os endereços do cliente)
 
 Cada passo confere se o anterior foi feito (ex.: o n8n só instala com o Postgres no ar).
