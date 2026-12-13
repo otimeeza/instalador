@@ -896,6 +896,7 @@ resumo() {
     linha "              webhooks: https://${DOMINIO_N8N_WEBHOOK:-}" "$(docker service inspect n8n_editor >/dev/null 2>&1 && echo s)"
     linha "CHATWOOT      https://${DOMINIO_CHATWOOT:-}   (crie a conta admin no 1º acesso)" "$(docker service inspect chatwoot_app >/dev/null 2>&1 && echo s)"
     linha "OTIWA (API)   https://${DOMINIO_OTIWA:-}   apikey global: ${OTIWA_APIKEY:-}" "$(docker service inspect otiwa_api >/dev/null 2>&1 && echo s)"
+    linha "              painel: https://${DOMINIO_OTIWA:-}/manager" "$(docker service inspect otiwa_api >/dev/null 2>&1 && echo s)"
     linha "POSTGRES      interno: postgres_postgres:5432  usuário: postgres  senha: ${POSTGRES_SENHA:-}" "${POSTGRES_SENHA:-}"
     linha "REDIS         interno: redis_redis:6379  senha: ${REDIS_SENHA:-}" "${REDIS_SENHA:-}"
     echo
