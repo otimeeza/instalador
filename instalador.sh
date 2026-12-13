@@ -130,6 +130,7 @@ ip_publico() {
 
 checar_dns() { # checar_dns dominio
   local d="$1" ip
+  command -v resolvectl >/dev/null 2>&1 && resolvectl flush-caches >/dev/null 2>&1 || true
   ip=$(getent ahostsv4 "$d" 2>/dev/null | awk '{print $1; exit}' || true)
   if [[ -z "$ip" ]]; then
     aviso "$d ainda não resolve. Crie um registro A apontando para ${SERVER_IP}."
@@ -658,6 +659,7 @@ cf_registrar() { # cf_registrar fqdn → cria/atualiza registro A (nuvem cinza) 
 esperar_dns() { # espera até 90s o registro responder com o IP do servidor
   local d="$1" i=0 ip
   info "Aguardando o DNS de $d responder (até 90 segundos)…"
+  command -v resolvectl >/dev/null 2>&1 && resolvectl flush-caches >/dev/null 2>&1 || true
   while (( i < 18 )); do
     ip=$(getent ahostsv4 "$d" 2>/dev/null | awk '{print $1; exit}' || true)
     [[ "$ip" == "$SERVER_IP" ]] && return 0
