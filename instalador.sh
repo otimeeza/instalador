@@ -891,6 +891,10 @@ instalar_no_otiwa() {
   [[ -n "${N8N_ENCRYPTION_KEY:-}" && -n "${DOMINIO_N8N:-}" ]] || { aviso "Instale o n8n primeiro (passo 5)."; return; }
   baixar_no_otiwa
   stack_n8n; deploy_stack n8n "$STACKS_DIR/n8n.yml"
+  # o n8n só lê os nós ao iniciar: força o reinício mesmo se a configuração não mudou
+  local s; for s in n8n_editor n8n_webhook n8n_worker; do
+    rodar docker service update --force --detach=true "$s" >/dev/null 2>&1 || true
+  done
   esperar_servico n8n_editor 400 || true
   ok "Pronto. No n8n, procure o nó \"OtiWA\" e crie a credencial \"OtiWA API\" (URL http://otiwa_api:8080 + apikey)."
 }
