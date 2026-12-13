@@ -31,7 +31,9 @@ O instalador pergunta o **nome do cliente** (ex.: `bulgaros`) e o domínio base 
 | `bulgaros.otimeeza.com.br` | Chatwoot |
 | `bulgaros-wa.otimeeza.com.br` | OtiWA |
 
-Crie esses registros **A** no Cloudflare apontando para o IP da VPS, com a nuvem **cinza**. Qualquer endereço pode ser trocado na hora da pergunta.
+**DNS automático:** o instalador pergunta se deve criar os registros no Cloudflare. Basta colar um token da API com permissão *Zone → DNS → Edit* na zona `otimeeza.com.br`. Ele cria (ou atualiza, pedindo confirmação) cada registro **A** apontando para a VPS, com a nuvem **cinza**. O token não é salvo no servidor.
+
+Também dá para passar o token direto: `CF_API_TOKEN=xxxx bash <(curl -sSL …)`. Sem token, crie os registros manualmente. Qualquer endereço pode ser trocado na hora da pergunta.
 
 Recomendado: **4 GB de RAM / 2 vCPU** ou mais.
 
@@ -50,6 +52,7 @@ Recomendado: **4 GB de RAM / 2 vCPU** ou mais.
 5. Backup do Postgres (`pg_dumpall` em `/opt/otimeeza/backups`)
 6. Status dos serviços
 7. Mostrar acessos e senhas
+8. Criar/atualizar DNS no Cloudflare (todos os endereços do cliente)
 
 Cada passo confere se o anterior foi feito (ex.: o n8n só instala com o Postgres no ar).
 Rodar de novo é seguro: as senhas existentes são reaproveitadas e as stacks são atualizadas.

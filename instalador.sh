@@ -103,6 +103,11 @@ garantir_cred() { # garantir_cred CHAVE gerador... (só gera se ainda não exist
 checar_sistema() {
   [[ $EUID -eq 0 ]] || morrer "Rode como root (sudo -i)."
   mkdir -p "$BASE_DIR" "$STACKS_DIR"; touch "$LOG_FILE"
+  if ! command -v jq >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
+    info "Instalando ferramentas básicas (curl, jq, openssl)…"
+    DEBIAN_FRONTEND=noninteractive rodar apt-get update -y
+    DEBIAN_FRONTEND=noninteractive rodar apt-get install -y curl jq openssl ca-certificates
+  fi
   . /etc/os-release
   case "$ID" in
     ubuntu|debian) ok "Sistema: $PRETTY_NAME" ;;
@@ -584,6 +589,85 @@ networks:
 EOF
 }
 
+# ───────────────────────────── Cloudflare (DNS automático) ─────────────────────────────
+# O token NÃO é salvo no servidor: vale só durante esta execução.
+CF_ATIVO=0
+CF_PERGUNTADO=0
+CF_TOKEN="${CF_API_TOKEN:-}"
+CF_ZONA=""
+
+cf_api() { # cf_api METODO /rota [json]
+  local args=(-sS --max-time 30 -X "$1" -H "Authorization: Bearer ${CF_TOKEN}" -H "Content-Type: application/json")
+  [[ -n "${3:-}" ]] && args+=(-d "$3")
+  curl "${args[@]}" "https://api.cloudflare.com/client/v4$2"
+}
+
+configurar_cloudflare() {
+  [[ "$CF_ATIVO" == 1 || "$CF_PERGUNTADO" == 1 ]] && return 0
+  CF_PERGUNTADO=1
+  if [[ -z "$CF_TOKEN" ]]; then
+    confirmar "Criar os registros de DNS automaticamente no Cloudflare?" || return 0
+    echo -e "  ${CINZA}Token do Cloudflare com permissão Zone → DNS → Edit na zona ${DOMINIO_BASE} (não é salvo no servidor)${NC}"
+    read -r -s -p "$(echo -e "  ${AZUL}?${NC} Token da API do Cloudflare: ")" CF_TOKEN </dev/tty || true
+    echo
+  fi
+  [[ -n "$CF_TOKEN" ]] || { aviso "Sem token: crie os registros de DNS manualmente."; return 0; }
+  local r
+  r=$(cf_api GET "/zones?name=${DOMINIO_BASE}" || true)
+  CF_ZONA=$(echo "$r" | jq -r '.result[0].id // empty' 2>/dev/null || true)
+  if [[ -z "$CF_ZONA" ]]; then
+    aviso "Não encontrei a zona ${DOMINIO_BASE} com esse token ($(echo "$r" | jq -r '.errors[0].message // "sem resposta"' 2>/dev/null)). Seguindo sem DNS automático."
+    CF_TOKEN=""; return 0
+  fi
+  CF_ATIVO=1
+  ok "Cloudflare conectado (zona ${DOMINIO_BASE})"
+}
+
+cf_registrar() { # cf_registrar fqdn → cria/atualiza registro A (nuvem cinza) apontando para este servidor
+  local nome="$1" r id atual body
+  [[ "$CF_ATIVO" == 1 ]] || return 0
+  [[ "$nome" == *".${DOMINIO_BASE}" || "$nome" == "$DOMINIO_BASE" ]] || { aviso "$nome não é da zona ${DOMINIO_BASE}; crie manualmente."; return 0; }
+  body=$(jq -n --arg n "$nome" --arg ip "$SERVER_IP" '{type:"A", name:$n, content:$ip, ttl:1, proxied:false, comment:"Instalador Otimeeza"}')
+  r=$(cf_api GET "/zones/${CF_ZONA}/dns_records?type=A&name=${nome}" || true)
+  id=$(echo "$r" | jq -r '.result[0].id // empty' 2>/dev/null || true)
+  atual=$(echo "$r" | jq -r '.result[0].content // empty' 2>/dev/null || true)
+  if [[ -z "$id" ]]; then
+    r=$(cf_api POST "/zones/${CF_ZONA}/dns_records" "$body" || true)
+    echo "$r" | jq -e '.success' >/dev/null 2>&1 && ok "DNS criado: $nome → $SERVER_IP" \
+      || aviso "Falha ao criar DNS de $nome: $(echo "$r" | jq -r '.errors[0].message // "erro"' 2>/dev/null)"
+  elif [[ "$atual" != "$SERVER_IP" ]]; then
+    if confirmar "$nome já aponta para $atual. Trocar para $SERVER_IP?"; then
+      r=$(cf_api PUT "/zones/${CF_ZONA}/dns_records/${id}" "$body" || true)
+      echo "$r" | jq -e '.success' >/dev/null 2>&1 && ok "DNS atualizado: $nome → $SERVER_IP" \
+        || aviso "Falha ao atualizar DNS de $nome"
+    fi
+  else
+    ok "DNS já correto: $nome → $SERVER_IP"
+  fi
+}
+
+esperar_dns() { # espera até 90s o registro responder com o IP do servidor
+  local d="$1" i=0 ip
+  while (( i < 18 )); do
+    ip=$(getent ahostsv4 "$d" 2>/dev/null | awk '{print $1; exit}' || true)
+    [[ "$ip" == "$SERVER_IP" ]] && return 0
+    sleep 5; i=$((i + 1))
+  done
+  return 1
+}
+
+dns_todos() { # cria/atualiza no Cloudflare todos os endereços já configurados
+  carregar_cred
+  [[ -n "${DOMINIO_BASE:-}" ]] || morrer "Nenhum endereço configurado ainda."
+  configurar_cloudflare
+  [[ "$CF_ATIVO" == 1 ]] || return 0
+  local v
+  for v in DOMINIO_TRAEFIK DOMINIO_PORTAINER DOMINIO_N8N DOMINIO_N8N_WEBHOOK DOMINIO_CHATWOOT DOMINIO_OTIWA; do
+    if [[ -n "${!v:-}" ]]; then cf_registrar "${!v}"; fi
+  done
+  return 0
+}
+
 # ───────────────────────────── etapas ─────────────────────────────
 MODO_COMPLETO=0
 
@@ -597,6 +681,9 @@ pedir_dominio() { # pedir_dominio VAR "Rótulo" sub
   fi
   perguntar v "$rot" "$def"
   salvar_cred "$var" "$v"
+  configurar_cloudflare
+  cf_registrar "$v"
+  if [[ "$CF_ATIVO" == 1 ]]; then esperar_dns "$v" || true; fi
   if [[ "$MODO_COMPLETO" != 1 ]]; then
     checar_dns "$v" || { aviso "Sem DNS correto o SSL não sai (o resto funciona)."; confirmar "Continuar mesmo assim?" || exit 1; }
   fi
@@ -897,6 +984,7 @@ main() {
   echo -e "  ${VERDE}5${NC}) Backup dos bancos"
   echo -e "  ${VERDE}6${NC}) Status dos serviços"
   echo -e "  ${VERDE}7${NC}) Mostrar acessos e senhas"
+  echo -e "  ${VERDE}8${NC}) Criar/atualizar DNS no Cloudflare"
   echo -e "  ${VERDE}0${NC}) Sair"
   echo
   local op; perguntar op "Escolha uma opção" "1"
@@ -908,6 +996,7 @@ main() {
     5) backup_bancos ;;
     6) status ;;
     7) [[ -f "$CRED_FILE" ]] && resumo || aviso "Nada instalado ainda." ;;
+    8) dns_todos ;;
     0) exit 0 ;;
     *) aviso "Opção inválida" ;;
   esac
