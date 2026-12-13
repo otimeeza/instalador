@@ -3,7 +3,7 @@ import type { IAuthenticateGeneric, ICredentialTestRequest, ICredentialType, INo
 export class OtiWaApi implements ICredentialType {
 	name = 'otiWaApi';
 	displayName = 'OtiWA API';
-	icon = 'file:otiwa.svg' as const;
+	icon = 'file:otiwa.png' as const;
 	documentationUrl = 'https://otimeeza.com.br';
 	properties: INodeProperties[] = [
 		{

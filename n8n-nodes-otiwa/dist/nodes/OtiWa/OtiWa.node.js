@@ -73,7 +73,7 @@ class OtiWa {
         this.description = {
             displayName: 'OtiWA',
             name: 'otiWa',
-            icon: 'file:otiwa.svg',
+            icon: 'file:otiwa.png',
             group: ['output'],
             version: 1,
             subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',

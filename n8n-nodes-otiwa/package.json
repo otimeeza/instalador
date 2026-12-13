@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-otiwa",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Nó do n8n para a OtiWA, a API de WhatsApp da Otimeeza (compatível com a Evolution API v2).",
   "keywords": ["n8n-community-node-package", "whatsapp", "otiwa", "otimeeza", "evolution-api"],
   "license": "MIT",

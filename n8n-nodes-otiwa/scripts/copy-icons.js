@@ -1,3 +1,3 @@
 const fs=require('fs'),path=require('path');
-for (const f of ['nodes/OtiWa/otiwa.svg']) { const d=path.join('dist',f); fs.mkdirSync(path.dirname(d),{recursive:true}); fs.copyFileSync(f,d); }
-fs.copyFileSync('nodes/OtiWa/otiwa.svg','dist/credentials/otiwa.svg');
+const src='nodes/OtiWa/otiwa.png';
+for (const d of ['dist/nodes/OtiWa/otiwa.png','dist/credentials/otiwa.png']) { fs.mkdirSync(path.dirname(d),{recursive:true}); fs.copyFileSync(src,d); }

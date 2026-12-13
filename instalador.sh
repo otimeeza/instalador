@@ -876,11 +876,12 @@ passo_n8n() {
 baixar_no_otiwa() {
   local d="$CUSTOM_DIR/n8n-nodes-otiwa" f ok_all=1
   mkdir -p "$d/dist/nodes/OtiWa" "$d/dist/credentials"
-  for f in package.json dist/nodes/OtiWa/OtiWa.node.js dist/nodes/OtiWa/otiwa.svg \
-           dist/credentials/OtiWaApi.credentials.js dist/credentials/otiwa.svg; do
+  for f in package.json dist/nodes/OtiWa/OtiWa.node.js dist/nodes/OtiWa/otiwa.png \
+           dist/credentials/OtiWaApi.credentials.js dist/credentials/otiwa.png; do
     if ! curl -fsSL "${RAW_REPO}/n8n-nodes-otiwa/${f}?$(date +%s)" -o "$d/$f.tmp"; then ok_all=0; rm -f "$d/$f.tmp"; continue; fi
     mv -f "$d/$f.tmp" "$d/$f"
   done
+  rm -f "$d/dist/nodes/OtiWa/otiwa.svg" "$d/dist/credentials/otiwa.svg"
   chmod -R a+rX "$CUSTOM_DIR"
   if (( ok_all )); then ok "Nó OtiWA baixado para o n8n"; else aviso "Não consegui baixar todos os arquivos do nó OtiWA"; fi
 }

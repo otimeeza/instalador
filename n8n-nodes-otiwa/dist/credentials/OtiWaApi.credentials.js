@@ -5,7 +5,7 @@ class OtiWaApi {
     constructor() {
         this.name = 'otiWaApi';
         this.displayName = 'OtiWA API';
-        this.icon = 'file:otiwa.svg';
+        this.icon = 'file:otiwa.png';
         this.documentationUrl = 'https://otimeeza.com.br';
         this.properties = [
             {
