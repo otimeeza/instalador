@@ -870,6 +870,7 @@ passo_n8n() {
   baixar_no_otiwa
   stack_n8n; deploy_stack n8n "$STACKS_DIR/n8n.yml"
   esperar_servico n8n_editor 400 || true
+  credenciais_n8n
 }
 
 # Nó OtiWA para o n8n (fica em $CUSTOM_DIR, montado nos 3 serviços do n8n)
@@ -886,6 +887,41 @@ baixar_no_otiwa() {
   if (( ok_all )); then ok "Nó OtiWA baixado para o n8n"; else aviso "Não consegui baixar todos os arquivos do nó OtiWA"; fi
 }
 
+# Credenciais padrão no n8n (Postgres Local e OtiWA), já preenchidas com as senhas desta VPS.
+# Se já existir uma credencial igual, ela é atualizada no lugar (os fluxos continuam ligados).
+cred_n8n() { # cred_n8n "Nome" tipo id_padrao json_data
+  local nome="$1" tipo="$2" idp="$3" data="$4" pg n8 id arq
+  pg=$(container_de postgres_postgres); n8=$(container_de n8n_editor)
+  [[ -n "$pg" && -n "$n8" ]] || { aviso "n8n ou Postgres não encontrados para criar \"$nome\""; return 0; }
+  id=$(docker exec "$pg" psql -U postgres -d n8n -tAc \
+        "select id from credentials_entity where type='${tipo}' and (name='${nome}' or '${tipo}'='otiWaApi') order by (name='${nome}') desc, \"updatedAt\" desc limit 1" 2>/dev/null | tr -d '[:space:]')
+  [[ -n "$id" ]] || id="$idp"
+  arq=$(mktemp)
+  CN="$nome" CT="$tipo" CI="$id" CD="$data" python3 -c 'import json,os;print(json.dumps([{"id":os.environ["CI"],"name":os.environ["CN"],"type":os.environ["CT"],"data":json.loads(os.environ["CD"])}]))' >"$arq"
+  docker cp "$arq" "$n8:/tmp/cred.json" >/dev/null 2>&1
+  if docker exec "$n8" n8n import:credentials --input=/tmp/cred.json >/dev/null 2>&1; then
+    ok "Credencial \"$nome\" pronta no n8n"
+  else
+    aviso "Não consegui criar a credencial \"$nome\" no n8n (crie manualmente)"
+  fi
+  docker exec "$n8" rm -f /tmp/cred.json >/dev/null 2>&1; rm -f "$arq"
+}
+
+credenciais_n8n() {
+  local pg i=0
+  pg=$(container_de postgres_postgres)
+  [[ -n "$pg" ]] && { docker exec "$pg" psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='agente'" | grep -q 1 \
+    || rodar docker exec "$pg" psql -U postgres -c "CREATE DATABASE agente;"; }
+  # espera o n8n terminar de subir (banco migrado)
+  while (( i < 40 )) && ! docker exec "$(container_de n8n_editor)" wget -qO- http://127.0.0.1:5678/healthz >/dev/null 2>&1; do sleep 3; i=$((i+1)); done
+  cred_n8n "Postgres Local" postgres otmPostgresLocal \
+    "$(PS="${POSTGRES_SENHA}" python3 -c 'import json,os;print(json.dumps({"host":"postgres_postgres","database":"agente","user":"postgres","password":os.environ["PS"],"port":5432,"ssl":"disable","allowUnauthorizedCerts":False,"maxConnections":100,"sshTunnel":False}))')"
+  if [[ -n "${OTIWA_APIKEY:-}" ]]; then
+    cred_n8n "OtiWA" otiWaApi otmOtiWaApiCred1 \
+      "$(AK="${OTIWA_APIKEY}" python3 -c 'import json,os;print(json.dumps({"baseUrl":"http://otiwa_api:8080","apiKey":os.environ["AK"]}))')"
+  fi
+}
+
 instalar_no_otiwa() {
   echo -e "\n${AZUL}── Nó OtiWA no n8n ──${NC}"
   [[ -n "${N8N_ENCRYPTION_KEY:-}" && -n "${DOMINIO_N8N:-}" ]] || { aviso "Instale o n8n primeiro (passo 5)."; return; }
@@ -896,7 +932,8 @@ instalar_no_otiwa() {
     rodar docker service update --force --detach=true "$s" >/dev/null 2>&1 || true
   done
   esperar_servico n8n_editor 400 || true
-  ok "Pronto. No n8n, procure o nó \"OtiWA\" e crie a credencial \"OtiWA API\" (URL http://otiwa_api:8080 + apikey)."
+  credenciais_n8n
+  ok "Pronto. No n8n já estão o nó \"OtiWA\" e as credenciais \"Postgres Local\" e \"OtiWA\"."
 }
 
 # ── 6. Chatwoot ──
@@ -920,6 +957,7 @@ passo_otiwa() {
   garantir_cred OTIWA_APIKEY segredo 20
   stack_otiwa; deploy_stack otiwa "$STACKS_DIR/otiwa.yml"
   esperar_servico otiwa_api 300 || aviso "Confira se a imagem ${IMG_OTIWA} está pública e acessível."
+  [[ -n "$(container_de n8n_editor)" ]] && credenciais_n8n
 }
 
 resumo() {
@@ -1152,7 +1190,7 @@ main() {
   echo -e "  ${VERDE}7${NC}) Mostrar acessos e senhas"
   echo -e "  ${VERDE}8${NC}) Criar/atualizar DNS no Cloudflare"
   echo -e "  ${VERDE}9${NC}) Gerar ficha de acessos (TXT com logins, senhas e tokens)"
-  echo -e "  ${VERDE}10${NC}) Instalar/atualizar o nó OtiWA no n8n"
+  echo -e "  ${VERDE}10${NC}) Instalar/atualizar o nó OtiWA e as credenciais padrão no n8n"
   echo -e "  ${VERDE}0${NC}) Sair"
   echo
   local op; perguntar op "Escolha uma opção" "1"
