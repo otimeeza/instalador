@@ -623,12 +623,19 @@ configurar_cloudflare() {
   ok "Cloudflare conectado (zona ${DOMINIO_BASE})"
 }
 
+CF_FEITOS=" "
 cf_registrar() { # cf_registrar fqdn → cria/atualiza registro A (nuvem cinza) apontando para este servidor
   local nome="$1" r id atual body
   [[ "$CF_ATIVO" == 1 ]] || return 0
+  # x.cliente.dominio → usa o curinga *.cliente.dominio (1 registro cobre todos os serviços)
+  if [[ -n "${NOME_CLIENTE:-}" && "$nome" == *".${NOME_CLIENTE}.${DOMINIO_BASE}" ]]; then
+    nome="*.${NOME_CLIENTE}.${DOMINIO_BASE}"
+  fi
+  [[ "$CF_FEITOS" == *" ${nome} "* ]] && return 0
+  CF_FEITOS+="${nome} "
   [[ "$nome" == *".${DOMINIO_BASE}" || "$nome" == "$DOMINIO_BASE" ]] || { aviso "$nome não é da zona ${DOMINIO_BASE}; crie manualmente."; return 0; }
   body=$(jq -n --arg n "$nome" --arg ip "$SERVER_IP" '{type:"A", name:$n, content:$ip, ttl:1, proxied:false, comment:"Instalador Otimeeza"}')
-  r=$(cf_api GET "/zones/${CF_ZONA}/dns_records?type=A&name=${nome}" || true)
+  r=$(cf_api GET "/zones/${CF_ZONA}/dns_records?type=A&name=$(jq -rn --arg n "$nome" '$n|@uri')" || true)
   id=$(echo "$r" | jq -r '.result[0].id // empty' 2>/dev/null || true)
   atual=$(echo "$r" | jq -r '.result[0].content // empty' 2>/dev/null || true)
   if [[ -z "$id" ]]; then
@@ -677,7 +684,7 @@ pedir_dominio() { # pedir_dominio VAR "Rótulo" sub
   def="${!var:-}"
   if [[ -n "$def" && "$MODO_COMPLETO" == 1 ]]; then return 0; fi
   if [[ -z "$def" && -n "${DOMINIO_BASE:-}" ]]; then
-    if [[ -z "$sub" ]]; then def="${NOME_CLIENTE}.${DOMINIO_BASE}"; else def="${NOME_CLIENTE}-${sub}.${DOMINIO_BASE}"; fi
+    if [[ -z "$sub" ]]; then def="${NOME_CLIENTE}.${DOMINIO_BASE}"; else def="${sub}.${NOME_CLIENTE}.${DOMINIO_BASE}"; fi
   fi
   perguntar v "$rot" "$def"
   salvar_cred "$var" "$v"
@@ -699,7 +706,8 @@ pedir_base() {
   fi
   perguntar b "Domínio base" "${DOMINIO_BASE:-otimeeza.com.br}"
   salvar_cred DOMINIO_BASE "$b"
-  info "Padrão dos endereços: ${NOME_CLIENTE}-n8n.${DOMINIO_BASE}, ${NOME_CLIENTE}.${DOMINIO_BASE} (Chatwoot)…"
+  info "Padrão dos endereços: n8n.${NOME_CLIENTE}.${DOMINIO_BASE}, wa.${NOME_CLIENTE}.${DOMINIO_BASE}… e ${NOME_CLIENTE}.${DOMINIO_BASE} (Chatwoot)"
+  info "DNS: 2 registros por cliente → ${NOME_CLIENTE}.${DOMINIO_BASE} e *.${NOME_CLIENTE}.${DOMINIO_BASE}"
 }
 
 pedir_email() {
