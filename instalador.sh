@@ -1016,6 +1016,9 @@ atualizar() {
   echo "  1) n8n   2) Chatwoot   3) OtiWA   4) Todos"
   local op; perguntar op "Escolha" "4"
   upd() { local s="$1" img="$2"; docker service inspect "$s" >/dev/null 2>&1 || return 0
+    info "Baixando $img…"
+    local t; for t in 1 2 3 4 5; do docker pull "$img" && break; aviso "Download falhou (tentativa $t de 5), tentando de novo…"; sleep 5; done
+    docker image inspect "$img" >/dev/null 2>&1 || { aviso "Não consegui baixar $img. Verifique a internet da VPS e rode de novo."; return 0; }
     info "Atualizando $s…"; rodar docker service update --force --with-registry-auth --image "$img" "$s"; ok "$s atualizado"; }
   case "$op" in
     1) for s in n8n_editor n8n_webhook n8n_worker; do upd "$s" "$IMG_N8N"; done ;;
